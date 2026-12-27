@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Mis gastos</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mis gastos">
+<link rel="apple-touch-icon" href="icono.png">
+<meta name="claude:search" content="App para móvil donde apuntar gastos y añadir fondos, con saldo disponible, ingresos y gastos de cada mes y lista de movimientos. Los datos son privados de cada persona y se guardan en el dispositivo.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3f5f7;--card:#fff;--ink:#0b2233;--soft:#566b7a;--line:#dde3e8;--main:#004b63;--on:#fff;--in:#0a7a4b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c151c;--card:#16232d;--ink:#e7eef3;--soft:#9bb0bf;--line:#2a3b47;--main:#3fb4d0;--on:#06202a;--in:#55d49b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c151c;--card:#16232d;--ink:#e7eef3;--soft:#9bb0bf;--line:#2a3b47;--main:#3fb4d0;--on:#06202a;--in:#55d49b;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*:before,*:after{box-sizing:inherit}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px 16px 40px}
+b{font-variant-numeric:tabular-nums}
+.balance{background:var(--main);color:var(--on);border-radius:20px;padding:20px}
+#total{display:block;font-size:2.6rem;overflow-wrap:anywhere}
+.split,.row{display:flex;gap:10px}
+.split>*,.row>*{flex:1;min-width:0}
+.split b{display:block;overflow-wrap:anywhere}
+.row{margin:12px 0}
+button{font:inherit;font-weight:700;border:1px solid var(--main);border-radius:999px;padding:12px;background:var(--main);color:var(--on)}
+button[aria-pressed="false"]{background:var(--card);color:var(--main)}
+button:disabled{opacity:.5}
+form,.panel{background:var(--card);border-radius:16px;padding:14px;margin:12px 0}
+.panel b{display:block;font-size:1.2rem}
+#in{color:var(--in)}
+label{display:block;font-size:.9rem;color:var(--soft);margin-bottom:10px}
+input,select{display:block;width:100%;min-width:0;margin-top:3px;padding:10px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+h2{font-size:1.1rem;margin:20px 0 6px}
+p{margin:6px 0;color:var(--soft)}
+ul{list-style:none;margin:0;padding:0 14px;background:var(--card);border-radius:16px}
+li{display:flex;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+li:last-child{border:0}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+li small{display:block;color:var(--soft)}
+li .plus{color:var(--in)}
+li button{background:transparent;border:0;color:var(--soft);padding:6px;font-weight:400;font-size:.85rem}
+</style>
+</head>
+<body>
+<main>
+<section class="balance">Saldo disponible<b id="total">—</b></section>
+<div class="row"><button type="button" id="tabExp" aria-pressed="false">− Añadir gasto</button><button type="button" id="tabFund" aria-pressed="false">+ Añadir dinero</button></div>
+<form id="form" hidden>
+<label>Importe (€)<input name="amount" inputmode="decimal" required maxlength="12"></label>
+<fieldset id="exp">
+<label>Concepto<input name="what" required maxlength="80"></label>
+<label>Categoría<select name="cat"><option>Comida</option><option>Casa</option><option>Transporte</option><option>Ocio</option><option>Salud</option><option>Otros</option></select></label>
+</fieldset>
+<label>Fecha<input name="date" type="date" required></label>
+<div class="row"><button id="save" disabled>Guardar</button><button type="button" id="cancel" aria-pressed="false">Cancelar</button></div>
+</form>
+<label>Mes<input id="month" type="month"></label>
+<div class="row"><div class="panel">Ingresos del mes<b id="in">—</b></div><div class="panel">Gastos del mes<b id="spent">—</b></div></div>
+<h2>Movimientos</h2>
+<p id="status" role="status">Cargando tus datos…</p>
+<ul id="list"></ul>
+<h2>Copia de seguridad</h2>
+<label>Texto de la copia<input id="backup"></label>
+<div class="row"><button type="button" id="export">Crear copia</button><button type="button" id="import">Restaurar</button></div>
+<p id="msg" role="status"></p>
+</main>
+<script>
+(async()=>{
+const $=id=>document.getElementById(id),status=$('status'),form=$('form'),save=$('save'),month=$('month');
+const today=new Date().toLocaleDateString('sv');
+month.value=today.slice(0,7);form.elements.date.value=today;
+const eur=n=>n.toLocaleString('es-ES',{style:'currency',currency:'EUR'});
+let col,docs=[],fund=false;
+function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+function render(){
+  const all=docs.map(d=>({id:d.id,...d.data()}));
+  $('total').textContent=eur(all.reduce((t,r)=>t+(r.fund?r.cents:-r.cents),0)/100);
+  const rows=all.filter(r=>String(r.date).startsWith(month.value)).sort((a,b)=>b.date.localeCompare(a.date));
+  const sum=f=>eur(rows.filter(r=>!!r.fund===f).reduce((t,r)=>t+r.cents,0)/100);
+  $('in').textContent=sum(true);$('spent').textContent=sum(false);
+  $('list').replaceChildren(...rows.map(r=>{
+    const li=el('li',''),info=el('div',r.fund?'Ingreso':r.what),del=el('button','Borrar');
+    info.append(el('small',[r.cat,r.date.split('-').reverse().join('/')].filter(Boolean).join(', ')));
+    del.onclick=async()=>{
+      if(del.textContent==='Borrar'){del.textContent='¿Seguro?';return}
+      try{await col.doc(r.id).delete()}catch(e){status.textContent='No se ha podido borrar.'}
+    };
+    const amt=el('b',(r.fund?'+':'−')+eur(r.cents/100));if(r.fund)amt.className='plus';
+    li.append(info,amt,del);return li;
+  }));
+  status.textContent=rows.length?'':'No hay movimientos en este mes.';
+  $('list').hidden=!rows.length;
+}
+month.onchange=()=>{if(col)render()};
+function tab(f){
+  fund=f;form.hidden=false;
+  $('exp').hidden=$('exp').disabled=f;
+  $('tabExp').setAttribute('aria-pressed',!f);$('tabFund').setAttribute('aria-pressed',f);
+}
+function close(){form.hidden=true;$('tabExp').setAttribute('aria-pressed',false);$('tabFund').setAttribute('aria-pressed',false)}
+$('tabExp').onclick=()=>tab(false);$('tabFund').onclick=()=>tab(true);$('cancel').onclick=close;
+form.onsubmit=async e=>{
+  e.preventDefault();
+  const d=Object.fromEntries(new FormData(form));
+  const raw=d.amount.trim().replace(',','.');
+  if(!/^\d+(\.\d{1,2})?$/.test(raw)||!(+raw>0)){status.textContent='Escribe un importe como 12,50.';return}
+  save.disabled=true;
+  try{
+    await col.doc('g-'+Date.now()).set({cents:Math.round(raw*100),date:d.date,...(fund?{fund:true}:{what:d.what,cat:d.cat})});
+    form.elements.amount.value=form.elements.what.value='';
+
+    month.value=d.date.slice(0,7);render();close();
+  }catch(err){status.textContent='No se ha podido guardar. Inténtalo otra vez.'}
+  save.disabled=false;
+};
+const KEY='mis-gastos';
+let items=[];
+const valid=a=>Array.isArray(a)&&a.every(x=>x&&typeof x.id==='string'&&typeof x.date==='string'&&Number.isInteger(x.cents));
+function load(next){items=next;docs=items.map(x=>({id:x.id,data:()=>x}));render()}
+function commit(next){localStorage.setItem(KEY,JSON.stringify(next));load(next)}
+col={doc:id=>({set:async v=>commit([...items.filter(x=>x.id!==id),{...v,id}]),delete:async()=>commit(items.filter(x=>x.id!==id))})};
+try{
+  const a=JSON.parse(localStorage.getItem(KEY)||'[]');if(!valid(a))throw 0;
+  load(a);save.disabled=false;
+}catch(e){status.textContent='No se pueden leer los datos guardados.'}
+$('export').onclick=async()=>{
+  const t=$('backup');t.value=JSON.stringify(items);
+  try{await navigator.clipboard.writeText(t.value);$('msg').textContent='Copiado. Pégalo en Notas.'}
+  catch(e){t.select();$('msg').textContent='Selecciona el texto y cópialo.'}
+};
+$('import').onclick=()=>{
+  try{
+    const a=JSON.parse($('backup').value);if(!valid(a))throw 0;
+    const m=new Map(items.map(x=>[x.id,x]));a.forEach(x=>m.set(x.id,x));
+    commit([...m.values()]);$('msg').textContent='Copia restaurada.';
+  }catch(e){$('msg').textContent='Ese texto no es una copia válida.'}
+};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+})();
+</script>
+</body>
+</html>
